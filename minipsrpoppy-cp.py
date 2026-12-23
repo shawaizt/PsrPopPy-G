@@ -8,6 +8,7 @@ Created on Fri Mar 17 09:18:27 2023
 import numpy as np
 import random
 import os
+from pathlib import Path
 import ctypes as C
 from scipy import stats
 import pygedm
@@ -20,8 +21,8 @@ k = (8 * np.pi**2 * (12*1000*100)**6) / (3 * (1.7*10**45) * (c)**3) #spindown mo
 #replace the following with the path where you want the output to be saved
 path_out = '/home/user/multi-synthesis'
 
-#replace the following with the path where radio surveys in the psrpopy format are located
-surveys_path = '/home/user/Gamma-PsrPopPy/surveys/cp'
+#Locate where the CP radio surveys in the psrpopy format are relative to this script
+surveys_path = Path(__file__).resolve().parent / 'surveys' / 'cp'
 
 #replace the foloowing path wherever the libvxyz.so routine from psrpopppy is located in your machine
 fortran_path = '/home/user/PsrPopPy2-master/lib/fortran'.encode() 
@@ -289,21 +290,13 @@ class Survey:
     def __init__(self, surveyName, pattern='gaussian'):
         """Read in a survey file and obtain the survey parameters"""
 
-        # try to open the survey file locally first
-        if os.path.isfile(surveyName):
-            f = open(surveyName, 'r')
-        else:
-            try:
-                # try to open file in lib
-                # get path to surveys directory
-                __libdir__ = os.path.dirname(surveys_path)
-                filepath = os.path.join(__libdir__, 'surveys', surveyName)
-                f = open(filepath, 'r')
-
-            except IOError:
-                # couldn't find the file
-                s = 'File {0} does not exist!!!'.format(surveyName)
-                raise SurveyException(s)
+        filepath = surveys_path / surveyName
+        try:
+            f = open(filepath, 'r')
+        except OSError as exc:
+            raise SurveyException(
+                f"Could not open survey file '{filepath}': {exc}"
+            ) from exc
 
         self.surveyName = surveyName
         # initialise the pointings list to None
