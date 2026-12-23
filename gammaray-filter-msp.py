@@ -37,7 +37,17 @@ def parse_args():
         help='Directory to create for the gamma-ray catalogs.'
     )
 
+    parser.add_argument(
+        '--seed',
+        type=int,
+        default=None,
+        help='Random seed for reproducible simulations (0 to 4294967295).'
+    )
+
     args = parser.parse_args()
+
+    if args.seed is not None and not 0 <= args.seed < 2**32:
+        parser.error("Seed must be an integer between 0 and 4294967295.")
 
     args.input = args.input.expanduser().resolve()
     args.fermi_map = args.fermi_map.expanduser().resolve()
@@ -66,6 +76,10 @@ import healpy as hp
 import scipy.stats as stats
 from scipy.stats import truncnorm
 
+#Set random seeds if specified
+if args.seed is not None:
+    random.seed(args.seed)
+    np.random.seed(args.seed)
 
 path_out = args.output_dir
 path_fermi_map = args.fermi_map

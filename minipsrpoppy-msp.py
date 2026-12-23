@@ -32,7 +32,17 @@ def parse_args():
         help='Directory to create for the output radio catalogs.'
     )
 
+    parser.add_argument(
+        '--seed',
+        type=int,
+        default=None,
+        help='Random seed for reproducible simulations (0 to 4294967295).'
+    )
+
     args = parser.parse_args()
+
+    if args.seed is not None and not 0 <= args.seed < 2**32:
+        parser.error("Seed must be an integer between 0 and 4294967295.")
 
     args.fortran_dir = args.fortran_dir.expanduser().resolve()
     args.output_dir = args.output_dir.expanduser().absolute()
@@ -53,6 +63,11 @@ from scipy import stats
 import pygedm
 import pandas as pd
 import python_functions as pyfunc
+
+#Set random seeds if specified
+if args.seed is not None:
+    random.seed(args.seed)
+    np.random.seed(args.seed)
 
 c = 299792458 #m/s
 k = (8 * np.pi**2 * (12*1000*100)**6) / (3 * (1.7*10**45) * (c)**3) # This is the one with R=12km, I=1.7*10^45 g cm^2, from Gonthier+'18
