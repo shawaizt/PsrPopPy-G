@@ -5,27 +5,87 @@ Created on Mon Jun 27 13:12:16 2022
 
 @author: st3105
 """
+import argparse
+from pathlib import Path
+import random
+import math
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(
+        description='Apply gamma-ray selection effects to a simulated CP population.'
+    )
+
+    parser.add_argument(
+        '--input',
+        type=Path,
+        required=True,
+        help='Path to all-radio.csv from the CP radio synthesis.'
+    )
+
+    parser.add_argument(
+        '--fermi-map',
+        type=Path,
+        required=True,
+        help='Path to the Fermi-LAT sensitivity map in FITS format.'
+    )
+
+    parser.add_argument(
+        '--output-dir',
+        type=Path,
+        required=True,
+        help='Directory to create for the gamma-ray catalogs.'
+    )
+
+    parser.add_argument(
+        '--seed',
+        type=int,
+        default=None,
+        help='Random seed for reproducible simulations (0 to 4294967295).'
+    )
+
+    args = parser.parse_args()
+
+    if args.seed is not None and not 0 <= args.seed < 2**32:
+        parser.error("Seed must be an integer between 0 and 4294967295.")
+
+    args.input = args.input.expanduser().resolve()
+    args.fermi_map = args.fermi_map.expanduser().resolve()
+    args.output_dir = args.output_dir.expanduser().absolute()
+
+    if not args.input.is_file():
+        parser.error(f"Radio catalog does not exist: {args.input}")
+
+    if args.input.name == 'detect-radio.csv':
+        parser.error("Use all-radio.csv as the input for gamma-ray selection.")
+
+    if not args.fermi_map.is_file():
+        parser.error(f"Fermi sensitivity map does not exist: {args.fermi_map}")
+
+    if args.output_dir.exists():
+        parser.error(f"Output directory already exists: {args.output_dir}")
+
+    return args
+
+
+args = parse_args()
+
 import numpy as np
 import pandas as pd
 import healpy as hp
 import scipy.stats as stats
 from scipy.stats import truncnorm
-import random
-import math
 
+#Set random seeds if specified
+if args.seed is not None:
+    random.seed(args.seed)
+    np.random.seed(args.seed)
 
-"""
-Set path for where the output from the synthesis is located (path) and where you want you output after gamma-ray selection
-effects based on different luminosity models to be located (path_out).
+path_out = args.output_dir
+path_fermi_map = args.fermi_map
 
-Also provide path to where your sensitivity map for Fermi-LAT is located (path_fermi_map).
-"""
-
-path = '//home/user/multi-synthesis/'
-path_out = '/home/user/multi-synthesis/'
-path_fermi_map = '/home/user/multi-synthesis/3PC_sensitivity_v3.fits'
-
-df_result = pd.read_csv(path+'all-radio.csv', encoding='unicode_escape')
+#Read the full simulated radio population
+df_result = pd.read_csv(args.input, encoding='unicode_escape')
 
 epsilon = [math.acos(random.random()) for _ in range(len(df_result))]
 df_result['epsilon'] = epsilon
@@ -54,6 +114,8 @@ gb = np.array(df_result['gb'])
 sens_calc = lambda l, b : hp.get_interp_val(sensitivity_map, l, b, lonlat=True)
 df_result['sens_limit'] = np.float64(sens_calc(gl, gb))
 
+#Create the output directory before applying gamma-ray selection
+path_out.mkdir(parents=True, exist_ok=False)
 
 #Define functions to find luminosties using different models, flux and edot below.
 
@@ -273,12 +335,9 @@ def detector(lum, all_df=False):
     return results, dfs_detected
 
 
-lums = {'2dplane', '3dplane', 'edot'}  
+lums = {'2dplane', '3dplane', 'edot'}
 
 for l in lums:
     df_name = f'{l}'
-    detector(df_name, all_df=False) 
-    dfs_detected[df_name].to_csv(path_out+f'detc-{df_name}.csv', index=False)
-
-results
-#%%
+    detector(df_name, all_df=False)
+    dfs_detected[df_name].to_csv(path_out / f'detc-{df_name}.csv', index=False)
