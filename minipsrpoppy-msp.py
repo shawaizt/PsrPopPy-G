@@ -5,27 +5,94 @@ Created on Fri Mar 17 09:18:27 2023
 
 @author: Shawaiz Tabassum
 """
-import numpy as np
+import argparse
 import random
 import os
+from pathlib import Path
 import math
 import ctypes as C
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(
+        description='Simulate a Galactic population of MSPs and apply radio survey selection effects.'
+    )
+
+    parser.add_argument(
+        '--fortran-dir',
+        type=Path,
+        required=True,
+        help='Path to the PsrPopPy2 lib/fortran directory.'
+    )
+
+    parser.add_argument(
+        '--output-dir',
+        type=Path,
+        required=True,
+        help='Directory to create for the output radio catalogs.'
+    )
+
+    parser.add_argument(
+        '--seed',
+        type=int,
+        default=None,
+        help='Random seed for reproducible simulations (0 to 4294967295).'
+    )
+
+    args = parser.parse_args()
+
+    if args.seed is not None and not 0 <= args.seed < 2**32:
+        parser.error("Seed must be an integer between 0 and 4294967295.")
+
+    args.fortran_dir = args.fortran_dir.expanduser().resolve()
+    args.output_dir = args.output_dir.expanduser().absolute()
+
+    if not args.fortran_dir.is_dir():
+        parser.error(f"Fortran directory does not exist: {args.fortran_dir}")
+
+    if args.output_dir.exists():
+        parser.error(f"Output directory already exists: {args.output_dir}")
+
+    return args
+
+
+args = parse_args()
+
+import numpy as np
 from scipy import stats
 import pygedm
 import pandas as pd
 import python_functions as pyfunc
 
+#Set random seeds if specified
+if args.seed is not None:
+    random.seed(args.seed)
+    np.random.seed(args.seed)
+
 c = 299792458 #m/s
 k = (8 * np.pi**2 * (12*1000*100)**6) / (3 * (1.7*10**45) * (c)**3) # This is the one with R=12km, I=1.7*10^45 g cm^2, from Gonthier+'18
 
-#replace the following with the path where you want the output to be saved
-path_out = '/home/user/multi-synthesis'
+path_out = args.output_dir
 
-#replace the following with the path where radio surveys in the psrpopy format are located
-surveys_path = '/home/user/Gamma-PsrPopPy/surveys/msp'
+#Locate where the MSP radio surveys in the psrpopy format are relative to this script
+surveys_path = Path(__file__).resolve().parent / 'surveys' / 'msp'
 
-#replace the foloowing path wherever the libvxyz.so routine from psrpopppy is located in your machine
-fortran_path = '/home/user/PsrPopPy2-master/lib/fortran'.encode() 
+#Check for required PsrPopPy2 files
+required_files = [
+    'libvxyz.so',
+    'libsla.so',
+    'libne2001.so',
+    'libykarea.so',
+    'lookuptables/tsky.ascii'
+]
+
+for filename in required_files:
+    filepath = args.fortran_dir / filename
+    if not filepath.is_file():
+        raise FileNotFoundError(f"Required PsrPopPy2 file not found: {filepath}")
+
+#Fortran routines require the directory path as bytes
+fortran_path = os.fsencode(args.fortran_dir)
 
 vxyzlib = C.CDLL(os.path.join(fortran_path, 'libvxyz.so'.encode()))
 slalib = C.CDLL(os.path.join(fortran_path, 'libsla.so'.encode()))
@@ -290,21 +357,13 @@ class Survey:
     def __init__(self, surveyName, pattern='gaussian'):
         """Read in a survey file and obtain the survey parameters"""
 
-        # try to open the survey file locally first
-        if os.path.isfile(surveyName):
-            f = open(surveyName, 'r')
-        else:
-            try:
-                # try to open file in lib
-                # get path to surveys directory
-                __libdir__ = os.path.dirname(surveys_path)
-                filepath = os.path.join(__libdir__, 'surveys', surveyName)
-                f = open(filepath, 'r')
-
-            except IOError:
-                # couldn't find the file
-                s = 'File {0} does not exist!!!'.format(surveyName)
-                raise SurveyException(s)
+        filepath = surveys_path / surveyName
+        try:
+            f = open(filepath, 'r')
+        except OSError as exc:
+            raise SurveyException(
+                f"Could not open survey file '{filepath}': {exc}"
+            ) from exc
 
         self.surveyName = surveyName
         # initialise the pointings list to None
@@ -777,6 +836,10 @@ results_det = {key: [] for key in [
 
 surveylist = ['DMB', 'PHSURV', 'PASURV', 'PMSURV_ST_EDITS', 'SWINHL', 'SWINIL', 'PALFA_MSP_65']
 surveys = [Survey(s) for s in surveylist]
+
+#Create the output directory before starting the simulation
+path_out.mkdir(parents=True, exist_ok=False)
+
 test = []
 
 beaming_model = 'kramer98' #pick between 'tm98' or 'kramer98'
@@ -934,6 +997,6 @@ results_det["p_ms"] = np.array(results_det["p_s"])*1000
 df = pd.DataFrame(results)
 df_det = pd.DataFrame(results_det)
 
-#set path where output csvs are to be saved
-df.to_csv(path_out+'/all-radio.csv', index=False)
-df_det.to_csv(path_out+'/detect-radio.csv', index=False)
+#Save the simulated and detected populations
+df.to_csv(path_out / 'all-radio.csv', index=False)
+df_det.to_csv(path_out / 'detect-radio.csv', index=False)

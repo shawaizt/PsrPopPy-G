@@ -1,0 +1,22 @@
+# Python cache files
+__pycache__/
+*.py[cod]
+
+# Compiled files
+*.so
+*.o
+*.mod
+
+# Simulation outputs
+outputs/
+runs/
+
+# Virtual environments
+.venv/
+venv/
+
+# Editor files
+.vscode/
+.idea/
+*.swp
+*~

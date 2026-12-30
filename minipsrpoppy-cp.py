@@ -5,26 +5,104 @@ Created on Fri Mar 17 09:18:27 2023
 
 @author: Shawaiz Tabassum
 """
-import numpy as np
+import argparse
 import random
 import os
+from pathlib import Path
 import ctypes as C
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(
+        description='Apply radio survey selection effects to an evolved population of CPs.'
+    )
+
+    parser.add_argument(
+        '--evolved-cps',
+        type=Path,
+        required=True,
+        help='Path to the file containing the evolved CP population.'
+    )
+
+    parser.add_argument(
+        '--fortran-dir',
+        type=Path,
+        required=True,
+        help='Path to the PsrPopPy2 lib/fortran directory.'
+    )
+
+    parser.add_argument(
+        '--output-dir',
+        type=Path,
+        required=True,
+        help='Directory to create for the output radio catalogs.'
+    )
+
+    parser.add_argument(
+        '--seed',
+        type=int,
+        default=None,
+        help='Random seed for reproducible simulations (0 to 4294967295).'
+    )
+
+    args = parser.parse_args()
+
+    if args.seed is not None and not 0 <= args.seed < 2**32:
+        parser.error("Seed must be an integer between 0 and 4294967295.")
+
+    args.evolved_cps = args.evolved_cps.expanduser().resolve()
+    args.fortran_dir = args.fortran_dir.expanduser().resolve()
+    args.output_dir = args.output_dir.expanduser().absolute()
+
+    if not args.evolved_cps.is_file():
+        parser.error(f"Evolved CP population file does not exist: {args.evolved_cps}")
+
+    if not args.fortran_dir.is_dir():
+        parser.error(f"Fortran directory does not exist: {args.fortran_dir}")
+
+    if args.output_dir.exists():
+        parser.error(f"Output directory already exists: {args.output_dir}")
+
+    return args
+
+
+args = parse_args()
+
+import numpy as np
 from scipy import stats
 import pygedm
 import pandas as pd
 import python_functions as pyfunc
 
+#Set random seeds if specified
+if args.seed is not None:
+    random.seed(args.seed)
+    np.random.seed(args.seed)
+
 c = 299792458 #m/s
 k = (8 * np.pi**2 * (12*1000*100)**6) / (3 * (1.7*10**45) * (c)**3) #spindown model constant. this is with R=12km, I=1.7*10^45 g cm^2, from Gonthier+'18
 
-#replace the following with the path where you want the output to be saved
-path_out = '/home/user/multi-synthesis'
+path_out = args.output_dir
 
-#replace the following with the path where radio surveys in the psrpopy format are located
-surveys_path = '/home/user/Gamma-PsrPopPy/surveys/cp'
+#Locate where the CP radio surveys in the psrpopy format are relative to this script
+surveys_path = Path(__file__).resolve().parent / 'surveys' / 'cp'
 
-#replace the foloowing path wherever the libvxyz.so routine from psrpopppy is located in your machine
-fortran_path = '/home/user/PsrPopPy2-master/lib/fortran'.encode() 
+#Check for required PsrPopPy2 files
+required_files = [
+    'libvxyz.so',
+    'libsla.so',
+    'libne2001.so',
+    'libykarea.so',
+    'lookuptables/tsky.ascii'
+]
+
+for filename in required_files:
+    filepath = args.fortran_dir / filename
+    if not filepath.is_file():
+        raise FileNotFoundError(f"Required PsrPopPy2 file not found: {filepath}")
+
+#Fortran routines require the directory path as bytes
+fortran_path = os.fsencode(args.fortran_dir)
 
 vxyzlib = C.CDLL(os.path.join(fortran_path, 'libvxyz.so'.encode()))
 slalib = C.CDLL(os.path.join(fortran_path, 'libsla.so'.encode()))
@@ -289,21 +367,13 @@ class Survey:
     def __init__(self, surveyName, pattern='gaussian'):
         """Read in a survey file and obtain the survey parameters"""
 
-        # try to open the survey file locally first
-        if os.path.isfile(surveyName):
-            f = open(surveyName, 'r')
-        else:
-            try:
-                # try to open file in lib
-                # get path to surveys directory
-                __libdir__ = os.path.dirname(surveys_path)
-                filepath = os.path.join(__libdir__, 'surveys', surveyName)
-                f = open(filepath, 'r')
-
-            except IOError:
-                # couldn't find the file
-                s = 'File {0} does not exist!!!'.format(surveyName)
-                raise SurveyException(s)
+        filepath = surveys_path / surveyName
+        try:
+            f = open(filepath, 'r')
+        except OSError as exc:
+            raise SurveyException(
+                f"Could not open survey file '{filepath}': {exc}"
+            ) from exc
 
         self.surveyName = surveyName
         # initialise the pointings list to None
@@ -764,14 +834,8 @@ def read_large_file(file_path, custom_column_names):
 
     return data, [custom_column_names[i] for i in columns_to_read]
 
-"""
-Set path which contains the a file with list of CPs evoled to a time t=age which contains their age, period at time t, 
-period derivative, magnetic inclincation and optionally their braking index. It is recommended that it contains at least 
-2 million pulsars.
-
-You can modify this based on how you do the evolve process and store your output from that.
-"""
-file_path = '/home/user/multi-synthesis/evolved-cps.txt'
+#Read the evolved CP population
+file_path = args.evolved_cps
 custom_column_names = ['Age', 'p0', 'p1', 'alpha', 'n']
 
 data_subset, column_names_subset = read_large_file(file_path, custom_column_names)
@@ -835,6 +899,9 @@ radial_distribution = 'fk06' #pick between 'fk06, 'yk04, 'gauss'.
 max_age = 1.0e8 #yrs
 z_scale = 0.05 #kpc
 bv_stdev = 180.0 #birth velocity sigma to be used to draw from a gaussian with mean of 0
+
+#Create the output directory before starting the simulation
+path_out.mkdir(parents=True, exist_ok=False)
 
 ndet = 0
     
@@ -975,6 +1042,6 @@ results_det["p_ms"] = np.array(results_det["p_s"])*1000
 df = pd.DataFrame(results)
 df_det = pd.DataFrame(results_det)
 
-#set path where output csvs are to be saved
-df.to_csv(path_out+'/all-radio.csv', index=False)
-df_det.to_csv(path_out+'/detect-radio.csv', index=False)
+#Save the simulated and detected populations
+df.to_csv(path_out / 'all-radio.csv', index=False)
+df_det.to_csv(path_out / 'detect-radio.csv', index=False)
